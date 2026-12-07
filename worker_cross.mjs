@@ -5,6 +5,8 @@
  *
  * Mỗi nguồn là 1 hàm trong NGUON: (ma) -> [{ma, hang}] (mảng rỗng = nguồn không có mã này).
  * Febest có API JSON công khai, không cần trình duyệt/key (khảo sát: NOTES.md).
+ * Amayama bị Cloudflare chặn fetch → cần Chrome mở tay (--remote-debugging-port=9222), như
+ * worker_substitutes.mjs. Nguồn nào đặt `.canTrinhDuyet = true` thì worker nối CDP và đưa `page` vào ctx.
  */
 const args = process.argv.slice(2);
 const getArg = (k, d) => { const i = args.indexOf('--' + k); return i !== -1 && args[i + 1] ? args[i + 1] : d; };
@@ -16,7 +18,52 @@ const BATCH = parseInt(getArg('batch', '50'));
 const DELAY = parseInt(getArg('delay', '500'));   // ms/mã; Febest: giữ <= 2 req/s
 const API = `${SERVER}/api/v1/catalog/crawl/cross`;
 
+const CDP_URL = getArg('cdp', 'http://127.0.0.1:9222');
+
+// Bóc HTML trang part Amayama (hàm THUẦN — test được không cần mạng).
+// Hai khối: j_partOriginalReplacements (mã chính hãng thay thế) và j_partNonOriginalReplacements
+// (hàng ngoài). Link dạng /en/part/<slug-hang>/<ma>. Khối 1 nằm trước khối 2 trong HTML.
+function bocAmayama(html) {
+  const a = html.indexOf('j_partOriginalReplacements');
+  const b = html.indexOf('j_partNonOriginalReplacements');
+  if (a < 0 && b < 0) return [];
+  const cuoi = b >= 0 ? html.indexOf('Compatibility', b) : -1;
+  const khoi = [];
+  if (a >= 0) khoi.push([html.slice(a, b > a ? b : a + 60000), 'chinh-hang']);
+  if (b >= 0) khoi.push([html.slice(b, cuoi > b ? cuoi : b + 80000), 'hang-ngoai']);
+  const out = [], thay = new Set();
+  // DOM thật từ Chrome dùng link TƯƠNG ĐỐI (/en/part/toyota/9091510009), HTML do Firecrawl trả về
+  // dùng URL đầy đủ → chấp nhận cả hai. Đuôi " bắt buộc ngay sau mã: loại /diagrams, #info...
+  const re = /href="(?:https:\/\/www\.amayama\.com)?\/en\/part\/([a-z0-9-]+)\/([a-z0-9]+)"/gi;
+  for (const [doan] of khoi) {
+    let m;
+    while ((m = re.exec(doan))) {
+      const k = m[1].toLowerCase() + '/' + m[2].toLowerCase();
+      if (thay.has(k)) continue;
+      thay.add(k);
+      out.push({ ma: m[2].toUpperCase(), hang: m[1].toLowerCase() });
+    }
+  }
+  return out;
+}
+
 const NGUON = {
+  async amayama(ma, { hang, page }) {
+    if (!hang) throw new Error('thieu hang (hang doi cu: chay lai seed amayama)');
+    await page.goto(`https://www.amayama.com/en/part/${hang}/${ma.toLowerCase()}`,
+      { waitUntil: 'domcontentloaded', timeout: 30000 });
+    // Đợi Cloudflare như worker_substitutes.mjs
+    for (let i = 0; i < 15; i++) {
+      if (!/just a moment|attention required|checking your browser/i.test(await page.title())) break;
+      await page.waitForTimeout(1500);
+    }
+    if (/just a moment|attention required|checking your browser/i.test(await page.title())) throw new Error('CAPTCHA_BLOCKED');
+    const html = await page.content();
+    const tuMa = ma.toUpperCase();
+    // Bỏ chính mã gốc; hang trong DB là slug (toyota) → ghi hoa chữ đầu cho khớp catalog_car_makes
+    return bocAmayama(html).filter((x) => x.ma !== tuMa).map((x) => ({ ma: x.ma, hang: x.hang.replace(/(^|-)([a-z])/g, (_, p, c) => (p ? ' ' : '') + c.toUpperCase()) }));
+  },
+
   async febest(ma) {
     const u = 'https://catalog.febest.eu/api/v3/articles/strict-search?value=' + encodeURIComponent(ma);
     const r = await fetch(u, { headers: { locale: 'en' }, signal: AbortSignal.timeout(20000) });
@@ -37,6 +84,7 @@ const NGUON = {
     return out;
   },
 };
+NGUON.amayama.canTrinhDuyet = true;
 const timMa = NGUON[NGUON_TEN];
 if (!timMa) { console.error(`Nguồn không hỗ trợ: ${NGUON_TEN}. Có: ${Object.keys(NGUON).join(', ')}`); process.exit(1); }
 
@@ -45,9 +93,24 @@ const post = (body) => fetch(`${API}/submit`, {
   body: JSON.stringify({ nguon: NGUON_TEN, worker_id: WORKER, ...body }),
 }).catch(() => {});
 
+// Nguồn cần trình duyệt: nối Chrome người dùng mở tay qua CDP (Playwright tự mở bị Cloudflare chặn,
+// xem worker_substitutes.mjs). Một tab, mở lại nếu chết.
+let page = null, dongTrinhDuyet = async () => {};
+if (timMa.canTrinhDuyet) {
+  const { chromium } = await import('playwright');
+  const br = await chromium.connectOverCDP(CDP_URL).catch(() => {
+    console.error(`[LỖI] Không nối được Chrome ${CDP_URL}. Mở: chrome.exe --remote-debugging-port=9222 --user-data-dir=C:\chrome-cao`);
+    process.exit(1);
+  });
+  const ctx = br.contexts()[0] || await br.newContext();
+  page = await ctx.newPage();
+  dongTrinhDuyet = async () => { await page.close().catch(() => {}); };
+  process.on('exit', () => { page.close().catch(() => {}); });
+}
+
 console.log(`WORKER CROSS | nguon=${NGUON_TEN} worker=${WORKER} server=${SERVER} lo=${BATCH}`);
 let chay = true;
-process.on('SIGINT', () => { chay = false; });
+process.on('SIGINT', async () => { chay = false; await dongTrinhDuyet(); process.exit(0); });
 const ngu = (ms) => new Promise((r) => setTimeout(r, ms));
 
 while (chay) {
@@ -61,12 +124,18 @@ while (chay) {
     for (const it of items) {
       if (!chay) break;
       try {
-        const ds = await timMa(it.ma_goc.replace(/[^A-Za-z0-9]/g, ''));
+        const ds = await timMa(it.ma_goc.replace(/[^A-Za-z0-9]/g, ''), { hang: it.hang, page });
         if (ds.length) co++;
         await post({ ma_goc: it.ma_goc, ma_thay: ds });
       } catch (e) {
         // Báo MỌI lỗi để mã không treo ở 'claimed'; server tự phân loại lỗi mạng/lỗi thật.
         await post({ ma_goc: it.ma_goc, error: String(e.message || e).slice(0, 200) });
+        if (e.message === 'CAPTCHA_BLOCKED') {
+          console.warn('[CẢNH BÁO] Dính CAPTCHA — vào cửa sổ Chrome giải, đợi 15s');
+          await ngu(15000);
+        }
+        // Trình duyệt chết thì mọi mã sau đều lỗi theo: dừng để vòng ngoài khởi động lại.
+        if (/has been closed|Page crashed|Target (page|closed)/i.test(e.message)) { chay = false; break; }
       }
       await ngu(DELAY);
     }

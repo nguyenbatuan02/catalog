@@ -2353,6 +2353,11 @@ export async function catalogRoutes(fastify: FastifyInstance) {
   // Febest đo 2026-12-08: mẫu ngẫu nhiên 0.7% trúng, nhóm phanh/treo/cao su 12.7%.
   const NGUON_CROSS: Record<string, string> = {
     febest: 'brake|pad|disc|rotor|shoe|arm|bush|link|rod|stabil|shock|strut|spring|bearing|joint|boot|mount|tie rod|rack|bushing',
+    amayama: '.',   // Amayama có đủ loại; giới hạn theo hãng bên dưới (NGUON_CROSS_HANG)
+  };
+  // Nguồn tra theo (hãng, mã): chỉ seed hãng có slug đã kiểm. Slug = lower(brand) trong URL.
+  const NGUON_CROSS_HANG: Record<string, string[]> = {
+    amayama: ['toyota', 'honda', 'lexus', 'infiniti', 'nissan', 'mazda', 'hyundai', 'kia'],
   };
   const nguonHopLe = (v: any): string | null => (typeof v === 'string' && v in NGUON_CROSS) ? v : null;
 
@@ -2377,7 +2382,7 @@ export async function catalogRoutes(fastify: FastifyInstance) {
           )
           UPDATE crawl_cross_queue q SET status='claimed', worker_id=$3, claimed_at=NOW()
           FROM uv WHERE q.nguon=$1 AND q.ref_norm=uv.ref_norm
-          RETURNING q.ref_norm, q.ma_goc`, [nguon, limit, workerId]);
+          RETURNING q.ref_norm, q.ma_goc, q.hang`, [nguon, limit, workerId]);
         await client.query('COMMIT');
         return reply.send({ ok: true, nguon, count: r.rows.length, items: r.rows });
       } catch (e: any) {
@@ -2400,7 +2405,7 @@ export async function catalogRoutes(fastify: FastifyInstance) {
         await client.query('BEGIN');
         if (error) {
           // Lỗi mạng/timeout phía worker → trả về hàng đợi, không đánh dấu hỏng.
-          const loiMay = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timeout|aborted|HTTP 429|HTTP 5\d\d/i.test(error);
+          const loiMay = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timeout|aborted|HTTP 429|HTTP 5\d\d|CAPTCHA_BLOCKED|has been closed|Page crashed|Target (page|closed)|ERR_/i.test(error);
           await client.query(
             loiMay
               ? `UPDATE crawl_cross_queue SET status='pending', worker_id=NULL, claimed_at=NULL, error_msg=$3 WHERE nguon=$1 AND ref_norm=$2`
@@ -2445,16 +2450,17 @@ export async function catalogRoutes(fastify: FastifyInstance) {
     try {
       const t0 = Date.now();
       const r = await pool.query(`
-        INSERT INTO crawl_cross_queue (nguon, ref_norm, ma_goc, status)
-        SELECT $1, p.ref_norm, p.internal_ref, 'pending'
+        INSERT INTO crawl_cross_queue (nguon, ref_norm, ma_goc, status, hang)
+        SELECT $1, p.ref_norm, p.internal_ref, 'pending', lower(p.brand)
         FROM catalog_products p
         WHERE p.is_for_sale AND p.ref_norm IS NOT NULL
+          AND ($4::text[] IS NULL OR lower(p.brand) = ANY($4::text[]))
           AND lower(coalesce(p.name,'') || ' ' || coalesce(p.name_vi,'')) ~ $3
           AND EXISTS (SELECT 1 FROM catalog_fitments f WHERE f.product_id = p.id)
           AND NOT EXISTS (SELECT 1 FROM crawl_cross_queue q WHERE q.nguon = $1 AND q.ref_norm = p.ref_norm)
         LIMIT $2
         ON CONFLICT (nguon, ref_norm) DO NOTHING
-      `, [nguon, soLuong, NGUON_CROSS[nguon]]);
+      `, [nguon, soLuong, NGUON_CROSS[nguon], NGUON_CROSS_HANG[nguon] || null]);
       return reply.send({ ok: true, nguon, da_nap: r.rowCount || 0, giay: Math.round((Date.now() - t0) / 100) / 10 });
     } catch (e: any) {
       fastify.log.error('[cross/seed] ' + e.message);

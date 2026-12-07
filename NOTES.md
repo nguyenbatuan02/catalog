@@ -153,6 +153,10 @@ AND p.name ILIKE '%piston%' LIMIT 10;
 - Mẫu 6 mã Toyota: 5 có trang, 4 có khối thay thế/tương đương, 1 mã không có trang (563 ký tự).
 - Mã hãng ngoài là hàng phụ tùng, không phải hãng xe -> không bắc cầu (quy tắc `catalog_car_makes`).
 
+- ĐO TRÊN WORKER THẬT (2026-12-08, Chrome CDP, 98 mã Toyota/Honda ngẫu nhiên có fitment): 6/98 có mã thay thế (6.1%), nhưng 4/6 ĐÃ CÓ SẴN từ `partsouq:substitutes` -> chỉ thêm 2 dòng mới. Amayama phần lớn trùng PartSouq; giá trị thêm thấp, tốn Chrome + Cloudflare. Chưa đáng seed lô lớn; chỉ dùng cho mã PartSouq không có kết quả.
+- DOM thật từ Chrome dùng link TƯƠNG ĐỐI `/en/part/<hang>/<ma>`, HTML từ Firecrawl dùng URL đầy đủ; hàm `bocAmayama` (worker_cross.mjs) chấp nhận cả hai. Test: `node scripts/test_cross_amayama.mjs`.
+- Chạy: Chrome `--remote-debugging-port=9222 --user-data-dir=C:\chrome-cao`; seed `{nguon:"amayama"}` (cột `hang` = lower(brand), chỉ toyota/honda/lexus/infiniti/nissan/mazda/hyundai/kia); `node worker_cross.mjs --nguon amayama --delay 1500`.
+
 ### 7zap (7zap.com) — LOẠI
 - Ô tìm kiếm chạy bằng JS; `/en/search/?keyword=<mã>` chỉ trả trang chủ (không có mã).
 - Trang nói rõ: số phụ tùng đầy đủ nằm sau gói trả phí (premium). Không đáng cào.
