@@ -177,10 +177,18 @@ AND p.name ILIKE '%piston%' LIMIT 10;
 - Thử 200 mã thật (2026-12-08): 14 mã có kết quả, 504 dòng vào catalog_oem_codes, chạy lại lần 2 vẫn 504 (idempotent). Dữ liệu thử `febest:cross` đã giữ lại trong DB.
 - Chi phí: 0 credit, ~0.3s/mã, chưa thấy giới hạn tốc độ -> nên giữ <=2 req/s.
 
-### Chưa khảo sát
-Aisin, Denso, NGK, Autodoc, eBay Motors. Gợi ý từ tìm kiếm: oilfilter-crossreference.com, precise-filters.com (chỉ lọc dầu).
+### Denso (denso-am.eu) — dùng được, CHỈ BUGI, API JSON công khai
+- API tìm theo mã OE, curl trần chạy được (không Cloudflare, không key):
+  `GET https://www.denso-am.eu/api/v1/search?q=<MA>&country=null` -> `{data:{parts:[{val:"DENSO Spark Plugs: IXEH20TT", url:".../catalog/part/IXEH20TT", part_name}], products:[], other:[]}}`. Không trúng -> `parts:[]`.
+- Mã Denso = đuôi `url` (IXEH20TT). Danh sách mã OE ĐẦY ĐỦ của bài KHÔNG có trong JSON; nằm trong `<meta name="description">` của trang `/catalog/part/<MA>`: "...applicable for the CITROËN, DAIHATSU, NISSAN OE makes. Fully compatible with original part numbers 1640078080, 90919-01253, 1N19 18 110". Chưa có link OE theo hãng riêng, chỉ có list số -> hãng của từng số không rõ.
+- ĐO (2026-12-08, mã thật trong DB có fitment): tên có spark plug 16/60 (26.7%); ngẫu nhiên 0/100 (0%). Denso trong catalog này chỉ có bugi (kiểm tra thêm nhóm khác chưa làm) -> chỉ seed nhóm bugi.
+- 0 credit, nên giữ <=2 req/s.
 
-### Hàng đợi chung crawl_cross (2026-12-08)
-- Migration `migrations/021_crawl_cross_queue.sql`; route `/crawl/cross/{claim,submit,seed,stats}?nguon=`; worker `worker_cross.mjs --nguon febest`.
-- Thêm nguồn mới: 1 hàm trong `NGUON` của worker_cross.mjs + 1 dòng regex trong `NGUON_CROSS` của catalog.routes.ts.
-- Chạy: `POST /crawl/cross/seed {nguon:"febest", so_luong:500}` rồi `node worker_cross.mjs --nguon febest --server http://localhost:3001`.
+### NGK — LOẠI
+- ngk.com là cửa hàng bán lẻ (AWS WAF, curl 405), tìm mã Toyota 90919-01253 ra 0 kết quả; ngksparkplugs.com/part-finder tìm theo xe (ngk.mypartfinder.com), chỉ có PDF cross-reference cho động cơ nhỏ. Không có API tra theo mã OE.
+
+### Aisin — LOẠI
+- aisin-europe/aisinaftermarket.eu: trang marketing WordPress, tra cứu nằm ở TecAlliance (web.tecalliance.net/aisin-europe, cổng TecDoc cần đăng ký). aisinaftermarket.com bị 403. aisin.mypartfinder.com là app tìm theo xe, API api.mypartfinder.com cần token OAuth (clientPassID...) -> không công khai; không đụng vào.
+
+### Còn lại chưa khảo sát
+Autodoc, eBay Motors, oilfilter-crossreference.com và sparkplug-crossreference.com (lọc dầu/bugi, nhiều hãng). Firecrawl keyless đã chạm giới hạn tốc độ 2026-12-08: dùng curl khi có thể.
