@@ -2345,6 +2345,139 @@ export async function catalogRoutes(fastify: FastifyInstance) {
     }
   });
 
+  // ============================================================
+  // CRAWL CROSS — nguồn cross-reference chung (Febest...). Hàng đợi crawl_cross_queue
+  // (migrations/021), kết quả vào catalog_oem_codes với source='<nguon>:cross'.
+  // ============================================================
+  // Mỗi nguồn chỉ có dữ liệu cho vài nhóm hàng → seed lọc theo tên để khỏi đốt request.
+  // Febest đo 2026-12-08: mẫu ngẫu nhiên 0.7% trúng, nhóm phanh/treo/cao su 12.7%.
+  const NGUON_CROSS: Record<string, string> = {
+    febest: 'brake|pad|disc|rotor|shoe|arm|bush|link|rod|stabil|shock|strut|spring|bearing|joint|boot|mount|tie rod|rack|bushing',
+  };
+  const nguonHopLe = (v: any): string | null => (typeof v === 'string' && v in NGUON_CROSS) ? v : null;
+
+  fastify.get<{ Querystring: { nguon?: string; worker_id?: string; limit?: string } }>(
+    '/crawl/cross/claim', async (req, reply) => {
+      const nguon = nguonHopLe(req.query.nguon);
+      if (!nguon) return reply.status(400).send({ error: 'nguon không hợp lệ' });
+      const workerId = (req.query.worker_id || 'unknown').trim();
+      const limit = Math.min(Math.max(parseInt(req.query.limit || '50') || 50, 1), 200);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        // Nhả mã cũ worker này còn giữ (nó đã sang lô khác) — chống ôm mã như substitutes.
+        await client.query(`UPDATE crawl_cross_queue SET status='pending', worker_id=NULL, claimed_at=NULL
+                            WHERE nguon=$1 AND status='claimed' AND worker_id=$2`, [nguon, workerId]);
+        const r = await client.query(`
+          WITH uv AS (
+            SELECT ref_norm FROM crawl_cross_queue
+            WHERE nguon=$1 AND (status='pending' OR (status='claimed' AND claimed_at < NOW() - INTERVAL '5 minutes'))
+            ORDER BY claimed_at ASC NULLS FIRST
+            LIMIT $2 FOR UPDATE SKIP LOCKED
+          )
+          UPDATE crawl_cross_queue q SET status='claimed', worker_id=$3, claimed_at=NOW()
+          FROM uv WHERE q.nguon=$1 AND q.ref_norm=uv.ref_norm
+          RETURNING q.ref_norm, q.ma_goc`, [nguon, limit, workerId]);
+        await client.query('COMMIT');
+        return reply.send({ ok: true, nguon, count: r.rows.length, items: r.rows });
+      } catch (e: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        fastify.log.error('[cross/claim] ' + e.message);
+        return reply.status(500).send({ error: e.message });
+      } finally { client.release(); }
+    }
+  );
+
+  // ma_thay: [{ma, hang}] — hang = hãng của mã (Toyota, Febest...)
+  fastify.post<{ Body: { nguon?: string; worker_id?: string; ma_goc: string; ma_thay?: { ma: string; hang?: string }[]; error?: string } }>(
+    '/crawl/cross/submit', async (req, reply) => {
+      const { worker_id = 'unknown', ma_goc, ma_thay = [], error } = req.body || {};
+      const nguon = nguonHopLe(req.body?.nguon);
+      if (!nguon || !ma_goc) return reply.status(400).send({ error: 'Thiếu nguon/ma_goc' });
+      const normGoc = ma_goc.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        if (error) {
+          // Lỗi mạng/timeout phía worker → trả về hàng đợi, không đánh dấu hỏng.
+          const loiMay = /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timeout|aborted|HTTP 429|HTTP 5\d\d/i.test(error);
+          await client.query(
+            loiMay
+              ? `UPDATE crawl_cross_queue SET status='pending', worker_id=NULL, claimed_at=NULL, error_msg=$3 WHERE nguon=$1 AND ref_norm=$2`
+              : `UPDATE crawl_cross_queue SET status='error', error_msg=$3, completed_at=NOW() WHERE nguon=$1 AND ref_norm=$2`,
+            [nguon, normGoc, error.slice(0, 200)]);
+          await client.query('COMMIT');
+          return reply.send({ ok: true, status: loiMay ? 'pending' : 'error' });
+        }
+        let inserted = 0;
+        if (ma_thay.length) {
+          const sp = await client.query('SELECT id FROM catalog_products WHERE ref_norm = $1 LIMIT 1', [normGoc]);
+          if (sp.rows.length) {
+            for (const c of ma_thay.slice(0, 200)) {
+              const ma = String(c.ma || '').trim().slice(0, 100);
+              const chuan = ma.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+              if (!ma || !chuan || chuan === normGoc) continue;
+              const r = await client.query(
+                `INSERT INTO catalog_oem_codes (product_id, oem_code, make, source) VALUES ($1,$2,$3,$4)
+                 ON CONFLICT (product_id, oem_code) DO NOTHING`,
+                [sp.rows[0].id, ma, String(c.hang || '').trim().slice(0, 100) || null, `${nguon}:cross`]);
+              inserted += (r.rowCount || 0);
+            }
+          }
+        }
+        await client.query(
+          `UPDATE crawl_cross_queue SET status='done', total_found=$3, completed_at=NOW(), error_msg=NULL
+           WHERE nguon=$1 AND ref_norm=$2`, [nguon, normGoc, ma_thay.length]);
+        await client.query('COMMIT');
+        return reply.send({ ok: true, nguon, ma_goc, nhan: ma_thay.length, oem_codes_inserted: inserted });
+      } catch (e: any) {
+        await client.query('ROLLBACK').catch(() => {});
+        fastify.log.error('[cross/submit] ' + e.message);
+        return reply.status(500).send({ error: e.message });
+      } finally { client.release(); }
+    }
+  );
+
+  fastify.post<{ Body: { nguon?: string; so_luong?: number } }>('/crawl/cross/seed', async (req, reply) => {
+    const nguon = nguonHopLe(req.body?.nguon);
+    if (!nguon) return reply.status(400).send({ error: 'nguon không hợp lệ' });
+    const soLuong = Math.min(Math.max(Number(req.body?.so_luong) || 10000, 100), 200000);
+    try {
+      const t0 = Date.now();
+      const r = await pool.query(`
+        INSERT INTO crawl_cross_queue (nguon, ref_norm, ma_goc, status)
+        SELECT $1, p.ref_norm, p.internal_ref, 'pending'
+        FROM catalog_products p
+        WHERE p.is_for_sale AND p.ref_norm IS NOT NULL
+          AND lower(coalesce(p.name,'') || ' ' || coalesce(p.name_vi,'')) ~ $3
+          AND EXISTS (SELECT 1 FROM catalog_fitments f WHERE f.product_id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM crawl_cross_queue q WHERE q.nguon = $1 AND q.ref_norm = p.ref_norm)
+        LIMIT $2
+        ON CONFLICT (nguon, ref_norm) DO NOTHING
+      `, [nguon, soLuong, NGUON_CROSS[nguon]]);
+      return reply.send({ ok: true, nguon, da_nap: r.rowCount || 0, giay: Math.round((Date.now() - t0) / 100) / 10 });
+    } catch (e: any) {
+      fastify.log.error('[cross/seed] ' + e.message);
+      return reply.status(500).send({ error: e.message });
+    }
+  });
+
+  fastify.get<{ Querystring: { nguon?: string } }>('/crawl/cross/stats', async (req, reply) => {
+    const nguon = nguonHopLe(req.query.nguon);
+    if (!nguon) return reply.status(400).send({ error: 'nguon không hợp lệ' });
+    try {
+      const [q, o] = await Promise.all([
+        pool.query(`SELECT status, count(*)::int AS count, sum(total_found)::int AS total_found
+                    FROM crawl_cross_queue WHERE nguon=$1 GROUP BY status`, [nguon]),
+        pool.query(`SELECT count(*)::int AS ma_da_ghi FROM catalog_oem_codes WHERE source=$1`, [`${nguon}:cross`]),
+      ]);
+      return reply.send({ nguon, summary: q.rows, ...o.rows[0] });
+    } catch (e: any) {
+      fastify.log.error('[cross/stats] ' + e.message);
+      return reply.status(500).send({ error: e.message });
+    }
+  });
+
   fastify.get('/crawl/jnbk/stats', async (_req, reply) => {
     const daLuu = layDem('jnbk');
     if (daLuu) return reply.send(daLuu);

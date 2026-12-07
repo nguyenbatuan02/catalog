@@ -108,6 +108,7 @@ const FILE_WORKER: Record<string, string> = {
   'worker_substitutes.mjs': join(__dirname, '..', 'worker_substitutes.mjs'),
   'worker_xe.mjs'         : join(__dirname, '..', 'worker_xe.mjs'),
   'worker_jnbk.mjs'       : join(__dirname, '..', 'worker_jnbk.mjs'),
+  'worker_cross.mjs'      : join(__dirname, '..', 'worker_cross.mjs'),
   'CHAY_WORKER.bat'       : join(__dirname, '..', 'CHAY_WORKER.bat'),
   'chay_lien_tuc.sh'      : join(__dirname, '..', 'chay_lien_tuc.sh'),
   'dung_cao.sh'           : join(__dirname, '..', 'dung_cao.sh'),

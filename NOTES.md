@@ -141,3 +141,40 @@ AND p.name ILIKE '%piston%' LIMIT 10;
 - Format: cột A=Danh mục, B=Nhóm, C=Mã OEM (10/12 ký tự), D=Tên EN, E=Tên VI
 - Header ở row 2 (row 1 là tiêu đề lớn)
 - Nếu có file Excel model khác → dùng cùng script để dịch
+
+---
+
+## Khảo sát nguồn mã thay thế (2026-12-07, Firecrawl CLI keyless)
+
+### Amayama (amayama.com) — ứng viên tốt
+- URL theo mã: `https://www.amayama.com/en/part/<make>/<ma-khong-gach-thap>` (vd `/part/toyota/90915yzze1`).
+- curl trần bị Cloudflare 403; Firecrawl scrape qua được. Worker hàng loạt cần Playwright qua CDP (như `worker_substitutes.mjs`) hoặc Firecrawl.
+- 2 khối cần bóc: `Original replacements` (mã chính hãng thay thế, vd 90915YZZE1 -> 9091510009) và `Aftermarket alternatives` (hãng ngoài: Bosch 0986452028, NITTO 4TP139, Mann W71283...). Dòng: `Hãng[Mã](url) — Tên`.
+- Mẫu 6 mã Toyota: 5 có trang, 4 có khối thay thế/tương đương, 1 mã không có trang (563 ký tự).
+- Mã hãng ngoài là hàng phụ tùng, không phải hãng xe -> không bắc cầu (quy tắc `catalog_car_makes`).
+
+### 7zap (7zap.com) — LOẠI
+- Ô tìm kiếm chạy bằng JS; `/en/search/?keyword=<mã>` chỉ trả trang chủ (không có mã).
+- Trang nói rõ: số phụ tùng đầy đủ nằm sau gói trả phí (premium). Không đáng cào.
+
+### Febest (catalog.febest.eu) — dùng được, API JSON công khai, trúng ít
+- Hãng phụ tùng. Trang web render bằng JS nhưng có API JSON KHÔNG cần trình duyệt/Firecrawl/key; curl trần chạy được (HTTP 200, không Cloudflare).
+- Tra mã OE -> mã Febest + toàn bộ mã OE khác của bài viết:
+  `GET https://catalog.febest.eu/api/v3/articles/strict-search?value=<MA_OE>` (header `locale: en`)
+  -> `[{name:"MCP-001", description, analogues:[{name:"MD198128", brand:"MITSUBISHI", matched:true}, ...]}]`
+  `matched:true` = mã mình hỏi. Không trúng -> HTTP 400 `{"messages":["Not found"]}` hoặc `[]`.
+- Kiểm nhanh có mã không: `GET /api/v3/articles/short-search?filter[value]=<MA>` -> `[{sku, brand, analogue}]`.
+- Mỗi bài viết trả về mã OE của NHIỀU hãng xe (Toyota, Daihatsu, Mitsubishi, Subaru...). Nối được mã chính hãng <-> mã chính hãng, đúng quy tắc bắc cầu qua `catalog_car_makes`. Mã Febest (MCP-001, 0101-ACV40F) là hãng ngoài: lưu `make='Febest'`, không bắc cầu.
+- Tỷ lệ trúng đo 2026-12-07: 3/40 mã Toyota mẫu (7.5%), toàn má phanh 04465-xxxxx. Febest mạnh ở treo/phanh/cao su; không có lọc dầu. 40 mã là mẫu tự chọn, đo lại trên mã thật trong DB trước khi quyết.
+- ĐO LẠI TRÊN MÃ THẬT TRONG DB (2026-12-08, 300 mã/mẫu, có fitment, is_for_sale): ngẫu nhiên 2/300 (0.7%); lọc mã phanh/treo 38/300 (12.7%). => seed Febest chỉ nhóm phanh/treo/cao su (xem NGUON_CROSS trong catalog.routes.ts), không seed tất cả.
+- CẢNH BÁO strict-search: chỉ trả MẪU ~6 mã NGẪU NHIÊN mỗi bài mỗi lần gọi (cùng 1 mã hỏi, 12 lần ra 148 mã khác nhau). Chạy lại sẽ thêm dòng mới -> không idempotent. Danh sách ĐẦY ĐỦ, ổn định: `GET /api/v3/articles/<TEN_FEBEST>` -> `analogues.oem[]` (vd FERKB-001: 320 mã). worker_cross.mjs gọi strict-search để tìm bài, rồi articles/<tên> để lấy đủ.
+- Thử 200 mã thật (2026-12-08): 14 mã có kết quả, 504 dòng vào catalog_oem_codes, chạy lại lần 2 vẫn 504 (idempotent). Dữ liệu thử `febest:cross` đã giữ lại trong DB.
+- Chi phí: 0 credit, ~0.3s/mã, chưa thấy giới hạn tốc độ -> nên giữ <=2 req/s.
+
+### Chưa khảo sát
+Aisin, Denso, NGK, Autodoc, eBay Motors. Gợi ý từ tìm kiếm: oilfilter-crossreference.com, precise-filters.com (chỉ lọc dầu).
+
+### Hàng đợi chung crawl_cross (2026-12-08)
+- Migration `migrations/021_crawl_cross_queue.sql`; route `/crawl/cross/{claim,submit,seed,stats}?nguon=`; worker `worker_cross.mjs --nguon febest`.
+- Thêm nguồn mới: 1 hàm trong `NGUON` của worker_cross.mjs + 1 dòng regex trong `NGUON_CROSS` của catalog.routes.ts.
+- Chạy: `POST /crawl/cross/seed {nguon:"febest", so_luong:500}` rồi `node worker_cross.mjs --nguon febest --server http://localhost:3001`.

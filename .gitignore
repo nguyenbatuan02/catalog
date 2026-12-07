@@ -49,6 +49,7 @@ index.html.bak*
 !/worker_substitutes.mjs
 !/worker_xe.mjs
 !/worker_jnbk.mjs
+!/worker_cross.mjs
 !/CHAY_WORKER.bat
 !/chay_lien_tuc.sh
 !/dung_cao.sh
