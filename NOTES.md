@@ -154,6 +154,8 @@ AND p.name ILIKE '%piston%' LIMIT 10;
 - Mã hãng ngoài là hàng phụ tùng, không phải hãng xe -> không bắc cầu (quy tắc `catalog_car_makes`).
 
 - ĐO TRÊN WORKER THẬT (2026-12-08, Chrome CDP, 98 mã Toyota/Honda ngẫu nhiên có fitment): 6/98 có mã thay thế (6.1%), nhưng 4/6 ĐÃ CÓ SẴN từ `partsouq:substitutes` -> chỉ thêm 2 dòng mới. Amayama phần lớn trùng PartSouq; giá trị thêm thấp, tốn Chrome + Cloudflare. Chưa đáng seed lô lớn; chỉ dùng cho mã PartSouq không có kết quả.
+- ĐO LỌC DẦU/LỌC GIÓ (2026-12-08, 100 mã Toyota/Mazda/Lexus/Honda, tên có oil filter/air filter/element...): chỉ 2/100 có mã thay thế (3 mã: Nitto, Pitwork). Giả thuyết "lọc có nhiều hãng ngoài" SAI. Kiểm 12 mã không trúng: trang có đủ 2 khối nhưng khối rỗng -> kết quả đúng, không phải lỗi bóc.
+- KẾT LUẬN Amayama: tỷ lệ 2-6%, trùng PartSouq, tốn Chrome. KHÔNG đáng seed lô lớn. Giữ code làm nguồn dự phòng.
 - DOM thật từ Chrome dùng link TƯƠNG ĐỐI `/en/part/<hang>/<ma>`, HTML từ Firecrawl dùng URL đầy đủ; hàm `bocAmayama` (worker_cross.mjs) chấp nhận cả hai. Test: `node scripts/test_cross_amayama.mjs`.
 - Chạy: Chrome `--remote-debugging-port=9222 --user-data-dir=C:\chrome-cao`; seed `{nguon:"amayama"}` (cột `hang` = lower(brand), chỉ toyota/honda/lexus/infiniti/nissan/mazda/hyundai/kia); `node worker_cross.mjs --nguon amayama --delay 1500`.
 
