@@ -2353,12 +2353,20 @@ export async function catalogRoutes(fastify: FastifyInstance) {
   // Febest đo 2026-12-08: mẫu ngẫu nhiên 0.7% trúng, nhóm phanh/treo/cao su 12.7%.
   const NGUON_CROSS: Record<string, string> = {
     febest: 'brake|pad|disc|rotor|shoe|arm|bush|link|rod|stabil|shock|strut|spring|bearing|joint|boot|mount|tie rod|rack|bushing',
+    // oilfilter/sparkplug-crossreference.com: đo 2026-12-08 lọc dầu 16.7%, bugi 26.7% (mã thật trong DB)
+    // CHỈ lọc dầu thật: tên bắt đầu bằng cartridge/filter/element... và không phải phụ kiện lọc
+    // (bracket/union/ring/pipe/body/plug/control valve/transmission/bypass). Regex cũ bắt cả "UNION(FOR OIL FILTER)".
+    oilfilter: '^(cartridge|filter|element kit|element)[ ,-]*(sub-assy|assy|set)?[ ,]*(oil filter|oil)(?!.*(bracket|body|union|ring|pipe|hose|plug|cooler|control valve|transmission|bypass|hydraulic|for oil filter))',
+    sparkplug: 'spark plug|plug, spark|bugi',
     denso: 'spark plug|plug, spark|bugi',   // đo 2026-12-08: bugi 26.7%, ngẫu nhiên 0%
     amayama: '.',   // Amayama có đủ loại; giới hạn theo hãng bên dưới (NGUON_CROSS_HANG)
   };
   // Nguồn tra theo (hãng, mã): chỉ seed hãng có slug đã kiểm. Slug = lower(brand) trong URL.
   const NGUON_CROSS_HANG: Record<string, string[]> = {
     amayama: ['toyota', 'honda', 'lexus', 'infiniti', 'nissan', 'mazda', 'hyundai', 'kia'],
+    // URL cần hãng xe ở dạng HOA (/convert/TOYOTA/<mã>); hãng khác 404 hoặc khác slug -> chỉ hãng đã kiểm
+    oilfilter: ['toyota', 'honda', 'lexus', 'nissan', 'mazda'],
+    sparkplug: ['toyota', 'honda', 'lexus', 'nissan', 'mazda'],
   };
   const nguonHopLe = (v: any): string | null => (typeof v === 'string' && v in NGUON_CROSS) ? v : null;
 

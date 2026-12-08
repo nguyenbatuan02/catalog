@@ -59,7 +59,41 @@ function bocDensoMeta(html) {
   return t[1].split(',').map((x) => x.trim()).filter((x) => x.length >= 4 && /[0-9]/.test(x));
 }
 
+// oilfilter-crossreference.com / sparkplug-crossreference.com (cùng một mẫu trang, cùng tác giả).
+// Trang /convert/<HÃNG_XE>/<MÃ> liệt kê mã tương đương dạng link /convert/<hãng>/<mã> SAU thẻ <h1>.
+// robots.txt: User-agent * được phép, Content-Signal search=yes, ai-train=no, use=reference; chặn riêng
+// ClaudeBot/CCBot/Bytespider... -> dùng User-Agent tự khai (không giả trình duyệt), <=1 req/s.
+// Hàm THUẦN, test không cần mạng. `_PN` là hậu tố của sparkplug (DENSO_PN → Denso).
+function bocCrossRef(html) {
+  const i = html.search(/<h1[^>]*>/);
+  if (i < 0) return [];
+  const out = [], thay = new Set();
+  for (const m of html.slice(i).matchAll(/href="\/convert\/([^\/"]+)\/([^"]+)"/g)) {
+    let hang, ma;
+    try { hang = decodeURIComponent(m[1]); ma = decodeURIComponent(m[2]); } catch { continue; }
+    hang = hang.replace(/_PN$/i, '').replace(/-/g, ' ').trim();
+    const k = hang.toLowerCase() + '/' + ma.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!ma || thay.has(k)) continue;
+    thay.add(k);
+    out.push({ ma, hang });
+  }
+  return out;
+}
+const UA_CROSS = 'catalog-crossref-worker/1.0';
+const crossRef = (domain) => async (ma, { hang }) => {
+  if (!hang) throw new Error('thieu hang (chay lai seed)');
+  const r = await fetch(`https://${domain}/convert/${encodeURIComponent(hang.toUpperCase())}/${encodeURIComponent(ma)}`,
+    { headers: { 'User-Agent': UA_CROSS }, signal: AbortSignal.timeout(25000) });
+  if (r.status === 404) return [];                        // mã không có trong nguồn
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const goc = ma.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  return bocCrossRef(await r.text()).filter((x) => x.ma.replace(/[^A-Za-z0-9]/g, '').toUpperCase() !== goc);
+};
+
 const NGUON = {
+  oilfilter: crossRef('www.oilfilter-crossreference.com'),
+  sparkplug: crossRef('www.sparkplug-crossreference.com'),
+
   async denso(ma) {
     const H = { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' };
     const r = await fetch('https://www.denso-am.eu/api/v1/search?country=null&q=' + encodeURIComponent(ma),

@@ -191,5 +191,13 @@ AND p.name ILIKE '%piston%' LIMIT 10;
 ### Aisin — LOẠI
 - aisin-europe/aisinaftermarket.eu: trang marketing WordPress, tra cứu nằm ở TecAlliance (web.tecalliance.net/aisin-europe, cổng TecDoc cần đăng ký). aisinaftermarket.com bị 403. aisin.mypartfinder.com là app tìm theo xe, API api.mypartfinder.com cần token OAuth (clientPassID...) -> không công khai; không đụng vào.
 
+### oilfilter-crossreference.com / sparkplug-crossreference.com — DÙNG ĐƯỢC, đã tích hợp (anh quyết định cào, 2026-12-08)
+- robots.txt: `User-agent: *` được phép; `Content-Signal: search=yes, ai-train=no, use=reference`; chặn riêng ClaudeBot/CCBot/Bytespider/Diffbot/Amazonbot. Worker dùng User-Agent tự khai `catalog-crossref-worker/1.0` (KHÔNG giả trình duyệt), <=1 req/s/trang. Nếu họ yêu cầu dừng hoặc đổi điều khoản thì dừng ngay.
+- URL: `https://www.<oilfilter|sparkplug>-crossreference.com/convert/<HÃNG_XE_HOA>/<MÃ_KHÔNG_GẠCH>`; không có -> HTTP 404. Mã tương đương là link `/convert/<hãng>/<mã>` SAU thẻ `<h1>` (trước h1 là link điều hướng, KHÔNG lấy). curl trần chạy được, không Cloudflare. Sparkplug có hậu tố `_PN` ở tên hãng (DENSO_PN) -> bỏ.
+- ĐO TRÊN MÃ THẬT (100 mã/nguồn): bugi 25% (25/100); lọc dầu 64% (64/100) khi chọn đúng lọc dầu. CẢNH BÁO: regex seed cũ `oil filter` bắt cả phụ kiện (UNION/RING/BRACKET FOR OIL FILTER) -> chỉ 2%. Đã sửa `NGUON_CROSS.oilfilter` chỉ lấy lọc dầu thật (FILTER,OIL / CARTRIDGE,OIL FILTER / ELEMENT KIT...). Seed theo TÊN phải kiểm lại bằng cách xem tên mẫu trước khi tin tỷ lệ.
+- Hàm bóc `bocCrossRef` (worker_cross.mjs), test `node scripts/test_cross_crossref.mjs`. Chạy: `node worker_cross.mjs --nguon oilfilter|sparkplug --delay 1000`. Seed chỉ toyota/honda/lexus/nissan/mazda (đã kiểm hãng URL).
+- Kết quả thử: 2325 dòng oilfilter:cross (89 sp) + 251 dòng sparkplug:cross; chạy lại không tăng (idempotent). Có dòng mang make là HÃNG XE (mazda 26, toyota 19, FORD 20, ... -> bắc cầu được, khớp catalog_car_makes) và phần lớn là hãng phụ tùng (Bosch, NGK, Fram, ... -> không bắc cầu). Make viết thường/lẫn hoa ('mazda','FORD'): chạy `scripts/normalize-oem-make.cjs` khi nạp lớn.
+- Oilfilter chỉ 8 mã, bugi 34 mã có sẵn trong kho (is_for_sale) -> giá trị cho tra chéo đến từ mã hãng xe + tên hàng ngoài để khách tham khảo.
+
 ### Còn lại chưa khảo sát
-Autodoc, eBay Motors, oilfilter-crossreference.com và sparkplug-crossreference.com (lọc dầu/bugi, nhiều hãng). Firecrawl keyless đã chạm giới hạn tốc độ 2026-12-08: dùng curl khi có thể.
+Autodoc, eBay Motors. Firecrawl keyless đã chạm giới hạn tốc độ 2026-12-08: dùng curl khi có thể.
