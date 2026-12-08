@@ -182,6 +182,7 @@ AND p.name ILIKE '%piston%' LIMIT 10;
   `GET https://www.denso-am.eu/api/v1/search?q=<MA>&country=null` -> `{data:{parts:[{val:"DENSO Spark Plugs: IXEH20TT", url:".../catalog/part/IXEH20TT", part_name}], products:[], other:[]}}`. Không trúng -> `parts:[]`.
 - Mã Denso = đuôi `url` (IXEH20TT). Danh sách mã OE ĐẦY ĐỦ của bài KHÔNG có trong JSON; nằm trong `<meta name="description">` của trang `/catalog/part/<MA>`: "...applicable for the CITROËN, DAIHATSU, NISSAN OE makes. Fully compatible with original part numbers 1640078080, 90919-01253, 1N19 18 110". Chưa có link OE theo hãng riêng, chỉ có list số -> hãng của từng số không rõ.
 - ĐO (2026-12-08, mã thật trong DB có fitment): tên có spark plug 16/60 (26.7%); ngẫu nhiên 0/100 (0%). Denso trong catalog này chỉ có bugi (kiểm tra thêm nhóm khác chưa làm) -> chỉ seed nhóm bugi.
+- ĐÃ TÍCH HỢP (worker_cross.mjs `--nguon denso`, hàm `bocDensoMeta`, test `node scripts/test_cross_denso.mjs`). Chạy thật 100 bugi: 21 trúng (21%), 183 dòng `denso:cross`, chạy lại vẫn 183 (idempotent). 74 dòng make='Denso' (mã Denso), 109 dòng make=NULL (mã OE của hãng xe, hãng không rõ). Cả hai loại KHÔNG bắc cầu (chỉ make thuộc catalog_car_makes mới bắc cầu) -> an toàn, nhưng 109 mã NULL chưa tách được hãng để dùng cho tra chéo chính hãng.
 - 0 credit, nên giữ <=2 req/s.
 
 ### NGK — LOẠI

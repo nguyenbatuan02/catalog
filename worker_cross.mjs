@@ -47,7 +47,40 @@ function bocAmayama(html) {
   return out;
 }
 
+// Denso: mã OE đầy đủ của 1 bugi nằm trong <meta name="description"> của trang chi tiết:
+// "...applicable for the CITROËN, DAIHATSU OE makes. Fully compatible with original part numbers
+//  1640078080, 90919-01253, 1N19 18 110". Hàm THUẦN, test không cần mạng.
+// Hãng của từng số KHÔNG có trong trang → trả hang:null (chỉ tên hãng chung ở câu "applicable for").
+function bocDensoMeta(html) {
+  const m = html.match(/<meta\s+name="description"\s+content="([^"]*)"/i);
+  if (!m) return [];
+  const t = m[1].match(/original part numbers\s+(.+?)\.?$/i);
+  if (!t) return [];
+  return t[1].split(',').map((x) => x.trim()).filter((x) => x.length >= 4 && /[0-9]/.test(x));
+}
+
 const NGUON = {
+  async denso(ma) {
+    const H = { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' };
+    const r = await fetch('https://www.denso-am.eu/api/v1/search?country=null&q=' + encodeURIComponent(ma),
+      { headers: H, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const parts = (await r.json())?.data?.parts || [];
+    const out = [], thay = new Set();
+    for (const p of parts) {
+      const ten = String(p.url || '').split('/').pop();        // IXEH20TT
+      if (!ten) continue;
+      out.push({ ma: ten, hang: 'Denso' });                    // mã Denso = hãng ngoài
+      const d = await fetch(p.url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(20000) });
+      if (!d.ok) throw new Error(`HTTP ${d.status}`);
+      for (const so of bocDensoMeta(await d.text())) {
+        const k = so.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+        if (k && !thay.has(k)) { thay.add(k); out.push({ ma: so, hang: null }); }
+      }
+    }
+    return out;
+  },
+
   async amayama(ma, { hang, page }) {
     if (!hang) throw new Error('thieu hang (hang doi cu: chay lai seed amayama)');
     await page.goto(`https://www.amayama.com/en/part/${hang}/${ma.toLowerCase()}`,

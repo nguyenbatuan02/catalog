@@ -2353,6 +2353,7 @@ export async function catalogRoutes(fastify: FastifyInstance) {
   // Febest đo 2026-12-08: mẫu ngẫu nhiên 0.7% trúng, nhóm phanh/treo/cao su 12.7%.
   const NGUON_CROSS: Record<string, string> = {
     febest: 'brake|pad|disc|rotor|shoe|arm|bush|link|rod|stabil|shock|strut|spring|bearing|joint|boot|mount|tie rod|rack|bushing',
+    denso: 'spark plug|plug, spark|bugi',   // đo 2026-12-08: bugi 26.7%, ngẫu nhiên 0%
     amayama: '.',   // Amayama có đủ loại; giới hạn theo hãng bên dưới (NGUON_CROSS_HANG)
   };
   // Nguồn tra theo (hãng, mã): chỉ seed hãng có slug đã kiểm. Slug = lower(brand) trong URL.
