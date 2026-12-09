@@ -85,6 +85,25 @@ if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4
     await c.query(`INSERT INTO catalog_car_makes SELECT lower(t) FROM unnest($1::text[]) t ON CONFLICT DO NOTHING`, [Object.values(GOP)]);
     await c.query(`DELETE FROM catalog_car_makes WHERE make = ANY($1)`, [Object.keys(GOP).filter(k => k.includes('/') || k.includes('('))]);
 
+    // 6. Hãng phụ tùng: cùng hãng khác hoa/thường/dấu cách ("DENSO"/"Denso", "NEWERA"/"New Era")
+    //    -> 1 tên: TEN_CHUAN nếu có, không thì kiểu có chữ thường phổ biến nhất, không có thì giữ.
+    const TEN_CHUAN = { NIBK: 'NiBK', FEBIBILSTEIN: 'Febi Bilstein', JPGROUP: 'JP Group', LUK: 'LuK', BERU: 'Beru' };
+    await c.query(`CREATE TEMP TABLE ten AS
+      WITH a AS (SELECT brand v, count(*) n FROM catalog_products WHERE brand IS NOT NULL GROUP BY 1
+                 UNION ALL SELECT make, count(*) FROM catalog_oem_codes WHERE make IS NOT NULL GROUP BY 1),
+      b AS (SELECT v, regexp_replace(upper(v), '[^A-Z0-9]', '', 'g') k, sum(n) n FROM a
+            WHERE lower(v) NOT IN (SELECT make FROM catalog_car_makes) GROUP BY 1),
+      nhom AS (SELECT k FROM b GROUP BY k HAVING count(*) > 1),
+      chon AS (SELECT DISTINCT ON (k) k, v FROM b WHERE k IN (SELECT k FROM nhom)
+               ORDER BY k, (v = upper(v)), n DESC)
+      SELECT b.v tu, coalesce(t.ten, chon.v) den FROM b JOIN chon USING (k)
+      LEFT JOIN unnest($1::text[], $2::text[]) t(k, ten) ON t.k = b.k
+      WHERE b.v <> coalesce(t.ten, chon.v)`, [Object.keys(TEN_CHUAN), Object.values(TEN_CHUAN)]);
+    for (const r of (await c.query(`SELECT * FROM ten ORDER BY den`)).rows) console.log(`   ${r.tu} -> ${r.den}`);
+    await q('6. hãng phụ tùng SP:', `UPDATE catalog_products p SET brand = t.den FROM ten t WHERE p.brand = t.tu`);
+    await q('6. hãng phụ tùng mã:', `UPDATE catalog_oem_codes o SET make = t.den FROM ten t WHERE o.make = t.tu`);
+    await c.query(`DROP TABLE ten`);
+
     await c.query(apply ? 'COMMIT' : 'ROLLBACK');
     console.log(apply ? 'Đã ghi.' : 'Chạy thử, đã ROLLBACK. Thêm --apply để ghi.');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); await pool.end(); }
