@@ -66,6 +66,21 @@ if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4
       UPDATE catalog_products p SET brand = best.brand FROM best
       WHERE upper(p.brand) = best.u AND p.brand <> best.brand`);
 
+    // 5. Hãng xe viết kiểu "Toyota": viết tắt giữ hoa, hãng gộp/công ty con về hãng chính.
+    const GOP = { 'hyundai / kia': 'Hyundai', 'mobis': 'Hyundai', 'peugeot / citroen': 'Peugeot', 'vag': 'Volkswagen',
+      'mazda (faw)': 'Mazda', 'mazda (changan)': 'Mazda', 'saab scania': 'Scania', 'nissan ud': 'Nissan', 'mopar': 'Chrysler',
+      'faw-vw': 'Volkswagen', 'wuling (sgmw)': 'Wuling', 'renault samsung': 'Renault', 'gac motor': 'GAC' };
+    const HOA = ['bmw', 'gm', 'mg', 'byd', 'jac', 'faw', 'daf', 'gaz', 'uaz', 'jmc', 'saic', 'baic', 'gac'];
+    await q('5. tên hãng xe:', `
+      UPDATE catalog_products p SET brand = CASE
+          WHEN g.t IS NOT NULL THEN g.t
+          WHEN lower(p.brand) = ANY($3) THEN upper(p.brand)
+          ELSE initcap(p.brand) END
+      FROM catalog_car_makes hx LEFT JOIN unnest($1::text[], $2::text[]) g(f, t) ON g.f = hx.make
+      WHERE hx.make = lower(p.brand) AND p.brand IS DISTINCT FROM CASE
+          WHEN g.t IS NOT NULL THEN g.t WHEN lower(p.brand) = ANY($3) THEN upper(p.brand) ELSE initcap(p.brand) END`,
+      [Object.keys(GOP), Object.values(GOP), HOA]);
+
     await c.query(apply ? 'COMMIT' : 'ROLLBACK');
     console.log(apply ? 'Đã ghi.' : 'Chạy thử, đã ROLLBACK. Thêm --apply để ghi.');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); await pool.end(); }

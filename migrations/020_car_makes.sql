@@ -18,5 +18,5 @@ INSERT INTO catalog_car_makes (make) SELECT lower(m) FROM unnest(ARRAY[
   'Plymouth','Pontiac','Ram','Porsche','Proton','Renault','Renault Samsung','Rover','Saab','Saab Scania',
   'SAIC','SAIC Volkswagen','Santana','Scania','Seat','Skoda','Smart','Ssangyong','Subaru','Suzuki',
   'Talbot','Tata','Tesla','Toyota','UAZ','VAG','Vauxhall','Volkswagen','Volvo','Voyah','Wuling (SGMW)',
-  'Yue Loong'
+  'Yue Loong','Wuling','GAC'
 ]) m ON CONFLICT DO NOTHING;
