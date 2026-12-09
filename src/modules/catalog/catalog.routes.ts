@@ -794,6 +794,16 @@ export async function catalogRoutes(fastify: FastifyInstance) {
            OR REPLACE(p.oem_code,'-','')=REPLACE($1,'-','') LIMIT 1
       `, [c])).rows;
 
+      // Mã chỉ có trong catalog_oem_codes (mã OE/thay thế gắn vào SP, VD 4876006040 → T13C03EL)
+      let viaOem: any[] = [];
+      if (!rows.length) {
+        const ids = (await pool.query(
+          `SELECT DISTINCT product_id FROM catalog_oem_codes WHERE oem_norm = upper(regexp_replace($1,'[^A-Za-z0-9]','','g')) LIMIT 50`, [c])).rows.map(r => r.product_id);
+        if (ids.length) rows = (await pool.query(
+          `SELECT ${PRODUCT_COLS} FROM catalog_products p WHERE p.id = ANY($1::uuid[]) ORDER BY p.is_for_sale DESC, p.internal_ref`, [ids])).rows;
+        viaOem = rows.slice(1);
+      }
+
       if (!rows.length) return reply.send({ found:false, results:[], alternatives:[] });
 
       // Load fitment_count + alternatives rieng
@@ -807,7 +817,7 @@ export async function catalogRoutes(fastify: FastifyInstance) {
         `, [rows[0].oem_code, productId]) : Promise.resolve({ rows: [] }),
       ]);
 
-      const enriched = [{ ...rows[0], fitment_count: fitRes.rows[0].cnt, alternatives: altsRes }];
+      const enriched = [{ ...rows[0], fitment_count: fitRes.rows[0].cnt, alternatives: altsRes }, ...viaOem];
       const equivalents = equivRes.rows;
       const allRows = [...enriched, ...equivalents];
       const pricing = await getBravoPricing(getAllRefs(allRows), customer_code);
