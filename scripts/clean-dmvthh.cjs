@@ -46,6 +46,19 @@ if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4
       WHERE o.ctid = d.ctid AND d.rn > 1`);
     await q('3b. bỏ gạch/khoảng trắng:', `UPDATE catalog_oem_codes SET oem_code = oem_norm WHERE oem_code <> oem_norm AND oem_norm IS NOT NULL`);
 
+    // 3c. Mã OEM (hãng xe) gắn với SP nạp từ file mà chưa có SP OEM nào -> tạo SP OEM (chưa có xe).
+    //     Hãng: make của dòng mã, hoặc brand của SP nếu SP là hàng chính hãng. Không rõ hãng xe thì bỏ.
+    await q('3c. tạo SP OEM còn thiếu:', `
+      INSERT INTO catalog_products (name, name_vi, internal_ref, oem_code, brand, product_type, notes)
+      SELECT DISTINCT ON (o.oem_norm) pr.name, coalesce(pr.name_vi, pr.name), o.oem_norm, o.oem_norm, m.make_ok, 'genuine', 'nguon: dmvthh (ma OEM bo sung, chua co xe)'
+      FROM catalog_oem_codes o JOIN catalog_products pr ON pr.id = o.product_id
+      CROSS JOIN LATERAL (SELECT CASE WHEN lower(o.make) IN (SELECT make FROM catalog_car_makes) THEN o.make
+                                      WHEN o.make IS NULL AND lower(pr.brand) IN (SELECT make FROM catalog_car_makes) THEN pr.brand END make_ok) m
+      WHERE (pr.notes LIKE 'nguon: dmvthh.xlsx%' OR o.source LIKE 'dmvthh%') AND m.make_ok IS NOT NULL AND length(o.oem_norm) >= 5
+        AND NOT EXISTS (SELECT 1 FROM catalog_products x WHERE x.ref_norm = o.oem_norm)
+        AND NOT EXISTS (SELECT 1 FROM catalog_products x WHERE x.oem_norm = o.oem_norm)
+      ORDER BY o.oem_norm, (o.make IS NULL)`);
+
     // 4. brand: cách viết phổ biến nhất có chữ thường cho mỗi UPPER(brand)
     await q('4. chuẩn hoá hãng SP:', `
       WITH b AS (SELECT brand, count(*) n FROM catalog_products WHERE brand IS NOT NULL GROUP BY 1),
