@@ -1,0 +1,59 @@
+// Dọn dữ liệu nạp từ file (dmvthh, Product.xlsx) cho khớp chuẩn PartSouq:
+//  1. Xoá mã OE rác của dmvthh ("0", < 5 ký tự).
+//  2. SP chính hãng (brand là hãng xe) chưa có mã OE: thêm mã nội bộ bỏ đuôi -CC/-NM...
+//     làm mã OE (source 'dmvthh:ma noi bo'), kể cả mã PartSouq chưa có.
+//  3. Mã OE viết về dạng PartSouq (bỏ gạch/khoảng trắng, in hoa); trùng trong cùng SP thì giữ dòng có make.
+//  4. catalog_products.brand: "TOYOTA" -> "Toyota" (theo cách viết phổ biến nhất có chữ thường).
+// node scripts/clean-dmvthh.cjs          : chạy thử, chỉ đếm
+// node scripts/clean-dmvthh.cjs --apply  : backup *_clean_bak rồi ghi
+require('dotenv').config();
+const { Pool } = require('pg');
+
+const DUOI = `'-(CC|NM|GG|BH|JP|CN)$'`;
+const strip = (r) => r.replace(/-(CC|NM|GG|BH|JP|CN)$/i, '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4405002J70') throw new Error('strip');
+
+(async () => {
+  const pool = new Pool({ host: process.env.DB_HOST, port: process.env.DB_PORT, database: process.env.DB_NAME, user: process.env.DB_USER, password: process.env.DB_PASSWORD });
+  const c = await pool.connect();
+  const apply = process.argv.includes('--apply');
+  const q = async (label, sql, args) => { const r = await c.query(sql, args); console.log(label, r.rowCount); return r; };
+  try {
+    await c.query('BEGIN');
+    if (apply) {
+      await c.query(`CREATE TABLE IF NOT EXISTS catalog_oem_codes_clean_bak AS SELECT * FROM catalog_oem_codes WHERE source NOT LIKE 'partsouq%'`);
+      await c.query(`CREATE TABLE IF NOT EXISTS catalog_products_brand_bak AS SELECT id, brand FROM catalog_products WHERE brand IS NOT NULL AND brand <> initcap(brand)`);
+    }
+
+    await q('1. xoá mã rác:', `DELETE FROM catalog_oem_codes WHERE source LIKE 'dmvthh%' AND (oem_norm IS NULL OR length(oem_norm) < 5)`);
+
+    await q('2. thêm mã nội bộ làm OE:', `
+      INSERT INTO catalog_oem_codes (product_id, oem_code, make, source)
+      SELECT pr.id, upper(regexp_replace(regexp_replace(pr.internal_ref, ${DUOI}, '', 'i'), '[^A-Za-z0-9]', '', 'g')), pr.brand, 'dmvthh:ma noi bo'
+      FROM catalog_products pr JOIN catalog_car_makes m ON m.make = lower(pr.brand)
+      WHERE (pr.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = '2026-09-03'
+        AND NOT EXISTS (SELECT 1 FROM catalog_oem_codes o WHERE o.product_id = pr.id)
+        AND length(regexp_replace(regexp_replace(pr.internal_ref, ${DUOI}, '', 'i'), '[^A-Za-z0-9]', '', 'g')) >= 5
+      ON CONFLICT DO NOTHING`);
+
+    // 3. Trùng oem_norm trong cùng SP: giữ 1 dòng (ưu tiên có make, rồi partsouq), xoá phần còn lại
+    await q('3a. xoá mã trùng cách viết:', `
+      DELETE FROM catalog_oem_codes o USING (
+        SELECT ctid, row_number() OVER (PARTITION BY product_id, oem_norm
+          ORDER BY (make IS NULL), (source NOT LIKE 'partsouq%'), oem_code) rn
+        FROM catalog_oem_codes WHERE oem_norm IN (
+          SELECT oem_norm FROM catalog_oem_codes WHERE oem_code <> oem_norm)) d
+      WHERE o.ctid = d.ctid AND d.rn > 1`);
+    await q('3b. bỏ gạch/khoảng trắng:', `UPDATE catalog_oem_codes SET oem_code = oem_norm WHERE oem_code <> oem_norm AND oem_norm IS NOT NULL`);
+
+    // 4. brand: cách viết phổ biến nhất có chữ thường cho mỗi UPPER(brand)
+    await q('4. chuẩn hoá hãng SP:', `
+      WITH b AS (SELECT brand, count(*) n FROM catalog_products WHERE brand IS NOT NULL GROUP BY 1),
+      best AS (SELECT DISTINCT ON (upper(brand)) upper(brand) u, brand FROM b WHERE brand <> upper(brand) ORDER BY upper(brand), n DESC)
+      UPDATE catalog_products p SET brand = best.brand FROM best
+      WHERE upper(p.brand) = best.u AND p.brand <> best.brand`);
+
+    await c.query(apply ? 'COMMIT' : 'ROLLBACK');
+    console.log(apply ? 'Đã ghi.' : 'Chạy thử, đã ROLLBACK. Thêm --apply để ghi.');
+  } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); await pool.end(); }
+})();
