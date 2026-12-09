@@ -87,7 +87,21 @@ async function loadOemCodes(productId: string): Promise<any[]> {
     ORDER BY (sp.id IS NULL), o.make NULLS LAST, o.oem_code
     LIMIT 50
   `, [productId]);
-  return res.rows;
+  // Chiều ngược: SP này là mã OEM, hàng thay thế gắn mã này vào SP của chúng
+  // (VD OEM 4876006040 <- RBI T13C03EL, MChanix TOSTM-068).
+  const nguoc = await pool.query(`
+    SELECT coalesce(sp.internal_ref, sp.oem_code) AS oem_code, sp.brand AS make, o.source,
+           sp.id AS product_id, sp.name AS product_name,
+           (hx.make IS NOT NULL) AS la_hang_xe
+    FROM catalog_products me
+    JOIN catalog_oem_codes o ON o.oem_norm = coalesce(me.ref_norm, me.oem_norm) AND o.product_id <> me.id
+    JOIN catalog_products sp ON sp.id = o.product_id AND sp.is_for_sale = TRUE
+    LEFT JOIN catalog_car_makes hx ON hx.make = lower(sp.brand)
+    WHERE me.id = $1
+    LIMIT 50
+  `, [productId]);
+  const co = new Set(res.rows.map((r: any) => r.product_id).filter(Boolean));
+  return [...res.rows, ...nguoc.rows.filter((r: any) => !co.has(r.product_id))];
 }
 
 // ============================================================

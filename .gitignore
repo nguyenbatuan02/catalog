@@ -100,3 +100,4 @@ chrome-pw2/
 
 # Log/screenshot cua Playwright MCP
 .playwright-mcp/
+server.*.log
