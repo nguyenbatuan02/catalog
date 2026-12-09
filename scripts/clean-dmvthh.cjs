@@ -69,17 +69,21 @@ if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4
     // 5. Hãng xe viết kiểu "Toyota": viết tắt giữ hoa, hãng gộp/công ty con về hãng chính.
     const GOP = { 'hyundai / kia': 'Hyundai', 'mobis': 'Hyundai', 'peugeot / citroen': 'Peugeot', 'vag': 'Volkswagen',
       'mazda (faw)': 'Mazda', 'mazda (changan)': 'Mazda', 'saab scania': 'Scania', 'nissan ud': 'Nissan', 'mopar': 'Chrysler',
-      'faw-vw': 'Volkswagen', 'wuling (sgmw)': 'Wuling', 'renault samsung': 'Renault', 'gac motor': 'GAC' };
+      'faw-vw': 'Volkswagen', 'wuling (sgmw)': 'Wuling', 'baojun (sgmw)': 'Baojun', 'gaz / uaz': 'GAZ',
+      'renault samsung': 'Renault', 'gac motor': 'GAC' };
     const HOA = ['bmw', 'gm', 'mg', 'byd', 'jac', 'faw', 'daf', 'gaz', 'uaz', 'jmc', 'saic', 'baic', 'gac'];
-    await q('5. tên hãng xe:', `
-      UPDATE catalog_products p SET brand = CASE
-          WHEN g.t IS NOT NULL THEN g.t
-          WHEN lower(p.brand) = ANY($3) THEN upper(p.brand)
-          ELSE initcap(p.brand) END
-      FROM catalog_car_makes hx LEFT JOIN unnest($1::text[], $2::text[]) g(f, t) ON g.f = hx.make
-      WHERE hx.make = lower(p.brand) AND p.brand IS DISTINCT FROM CASE
-          WHEN g.t IS NOT NULL THEN g.t WHEN lower(p.brand) = ANY($3) THEN upper(p.brand) ELSE initcap(p.brand) END`,
-      [Object.keys(GOP), Object.values(GOP), HOA]);
+    // Áp cho cả hãng SP lẫn hãng của mã OE (tab Mã thay thế)
+    for (const [bang, cot] of [['catalog_products', 'brand'], ['catalog_oem_codes', 'make']]) {
+      const ten = `CASE WHEN g.t IS NOT NULL THEN g.t WHEN lower(p.${cot}) = ANY($3) THEN upper(p.${cot}) ELSE initcap(p.${cot}) END`;
+      await q(`5. tên hãng xe (${bang}):`, `
+        UPDATE ${bang} p SET ${cot} = ${ten}
+        FROM catalog_car_makes hx LEFT JOIN unnest($1::text[], $2::text[]) g(f, t) ON g.f = hx.make
+        WHERE hx.make = lower(p.${cot}) AND p.${cot} IS DISTINCT FROM ${ten}`,
+        [Object.keys(GOP), Object.values(GOP), HOA]);
+    }
+    // Bỏ tên gộp khỏi danh sách hãng xe, giữ hãng chính
+    await c.query(`INSERT INTO catalog_car_makes SELECT lower(t) FROM unnest($1::text[]) t ON CONFLICT DO NOTHING`, [Object.values(GOP)]);
+    await c.query(`DELETE FROM catalog_car_makes WHERE make = ANY($1)`, [Object.keys(GOP).filter(k => k.includes('/') || k.includes('('))]);
 
     await c.query(apply ? 'COMMIT' : 'ROLLBACK');
     console.log(apply ? 'Đã ghi.' : 'Chạy thử, đã ROLLBACK. Thêm --apply để ghi.');

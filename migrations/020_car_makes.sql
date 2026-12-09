@@ -7,16 +7,16 @@
 CREATE TABLE IF NOT EXISTS catalog_car_makes (make text PRIMARY KEY);
 
 INSERT INTO catalog_car_makes (make) SELECT lower(m) FROM unnest(ARRAY[
-  'Acura','Alfa Romeo','AMC Jeep','Asia Motors','Aston Martin','Audi','BAIC','Baojun (SGMW)',
+  'Acura','Alfa Romeo','AMC Jeep','Asia Motors','Aston Martin','Audi','BAIC','Baojun',
   'Bedford','BMW','Brilliance','Buick','BYD','Cadillac','Changan','Chery','Chevrolet','Chrysler',
   'Citroen','Dacia','Daewoo','DAF','Daihatsu','Dodge','Dongfeng','FAW','FAW-VW','Ferrari','Fiat',
-  'Ford','Foton','Fuso','GAC Motor','GAZ','GAZ / UAZ','Geely','GM','Great Wall','Haval','Hino',
-  'Honda','Hongqi','Hyundai','Hyundai / Kia','Infiniti','Isuzu','Iveco','JAC','Jaguar','Jeep',
+  'Ford','Foton','Fuso','GAC Motor','GAZ','Geely','GM','Great Wall','Haval','Hino',
+  'Honda','Hongqi','Hyundai','Infiniti','Isuzu','Iveco','JAC','Jaguar','Jeep',
   'Jetour','JMC','Kia','Lada','Lamborghini','Lancia','Land Rover','Lexus','Lifan','Livan','Lixiang',
-  'Lotus','MAN','Maruti','Maxus','Mazda','Mazda (Changan)','Mazda (FAW)','Mercedes','MG','Mini',
-  'Mitsubishi','Mobis','Mopar','Nissan','Nissan UD','Opel','Perodua','Peugeot','Peugeot / Citroen',
+  'Lotus','MAN','Maruti','Maxus','Mazda','Mercedes','MG','Mini',
+  'Mitsubishi','Mobis','Mopar','Nissan','Nissan UD','Opel','Perodua','Peugeot',
   'Plymouth','Pontiac','Ram','Porsche','Proton','Renault','Renault Samsung','Rover','Saab','Saab Scania',
   'SAIC','SAIC Volkswagen','Santana','Scania','Seat','Skoda','Smart','Ssangyong','Subaru','Suzuki',
-  'Talbot','Tata','Tesla','Toyota','UAZ','VAG','Vauxhall','Volkswagen','Volvo','Voyah','Wuling (SGMW)',
+  'Talbot','Tata','Tesla','Toyota','UAZ','VAG','Vauxhall','Volkswagen','Volvo','Voyah',
   'Yue Loong','Wuling','GAC'
 ]) m ON CONFLICT DO NOTHING;
