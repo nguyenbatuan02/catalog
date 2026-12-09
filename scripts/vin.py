@@ -14,6 +14,7 @@ Dùng từ backend (Node spawn subprocess) — truyền VIN qua argv, in ra
 import sys
 import json
 import undetected_chromedriver as uc
+from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 try:
@@ -22,43 +23,84 @@ except Exception:
     pass
 
 
+def chrome_major():
+    """Số phiên bản chính của Chrome đang cài (VD 158), None nếu không đọc được."""
+    import os, re, subprocess
+    if os.name == "nt":
+        try:
+            import winreg
+            for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(root, r"Software\Google\Chrome\BLBeacon") as k:
+                        return int(winreg.QueryValueEx(k, "version")[0].split(".")[0])
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+    for exe in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        try:
+            out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10).stdout
+            m = re.search(r"(\d+)\.", out)
+            if m:
+                return int(m.group(1))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
 def get_model_code(vin: str, log=True) -> dict:
     url = f"https://partsouq.com/en/search/all?q={vin}"
     options = uc.ChromeOptions()
-    driver = uc.Chrome(options=options, headless=False, version_main=152)
+    # Không ghi cứng version_main: Chrome tự cập nhật (152 -> 158 đã làm hỏng tra VIN).
+    # Để trống cũng không được — thư viện tải driver bản MỚI NHẤT (159), lệch Chrome
+    # đang cài. Nên đọc bản Chrome thật trên máy rồi truyền vào.
+    driver = uc.Chrome(options=options, headless=False, version_main=chrome_major())
 
     try:
         driver.get(url)
         if log:
             print("⏳ Đang chờ redirect...", file=sys.stderr)
 
-        # Chờ tới trang xe. PartSouq redirect 2 bước:
-        #   /search/all -> /catalog/{brand}/search?vin=... -> /catalog/{brand}/vehicle/...
-        # nên phải chờ "/vehicle/", chờ "/catalog/" sẽ dừng ở bước giữa.
-        WebDriverWait(driver, 60).until(lambda d: "/vehicle/" in d.current_url)
+        # PartSouq (từ 12/2026) không còn đưa năm/tên/mã model vào URL — URL chỉ
+        # còn /catalogs/{brand}/vehicle/vin/{vin}/{id}/. Thông tin nằm ở BẢNG:
+        # cột YEAR / MODEL / MODELCODE / DETAILS. Đọc cột theo tên header, không
+        # theo vị trí, để PartSouq thêm/bớt cột không làm hỏng.
+        WebDriverWait(driver, 60).until(
+            lambda d: d.find_elements(By.CSS_SELECTOR, "thead th") and d.find_elements(By.CSS_SELECTOR, "tbody tr td"))
 
         current_url = driver.current_url
         if log:
             print(f"URL: {current_url}", file=sys.stderr)
-
-        # dạng: .../catalog/{brand}/vehicle/{NA}/{year}/{name}/{model_code}/...
         parts = current_url.split("?")[0].split("/")
-        i = parts.index("vehicle")
-        if len(parts) < i + 5:
-            return {"ok": False, "error": f"URL không đúng dạng mong đợi: {current_url}"}
+        brand = parts[parts.index("vehicle") - 1] if "vehicle" in parts else ""
 
-        brand = parts[i - 1]
-        year = parts[i + 2]
-        name = parts[i + 3]
-        model_code = parts[i + 4]
+        headers = [th.text.strip().upper() for th in driver.find_elements(By.CSS_SELECTOR, "thead th")]
+        rows = []
+        for tr in driver.find_elements(By.CSS_SELECTOR, "tbody tr"):
+            cells = [td.text.strip() for td in tr.find_elements(By.TAG_NAME, "td")]
+            row = {h: cells[i] for i, h in enumerate(headers) if h and i < len(cells)}
+            if row.get("MODELCODE"):
+                rows.append(row)
+        if not rows:
+            return {"ok": False, "error": f"Không đọc được bảng kết quả ở {current_url}"}
+
+        r = rows[0]
+        # DETAILS: mỗi dòng "Khoá: giá trị" (Engine, Vehicle Grade...), dòng cuối "+3" bỏ qua
+        details = {}
+        for line in r.get("DETAILS", "").splitlines():
+            if ":" in line:
+                k, v = line.split(":", 1)
+                details[k.strip()] = v.strip()
 
         return {
             "ok": True,
             "vin": vin,
             "brand": brand.upper(),
-            "year": year,
-            "name": name,
-            "model_code": model_code,
+            "year": r.get("YEAR", ""),
+            "name": r.get("MODEL", ""),
+            "model_code": r.get("MODELCODE", ""),
+            "region": r.get("REGION", ""),
+            "details": details,
         }
     except Exception as e:
         return {"ok": False, "error": str(e)}
