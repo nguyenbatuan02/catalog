@@ -1640,7 +1640,9 @@ nav {
       </div>
 
       <h3>Hãng Xe</h3>
-      <div class="filter-group" id="sidebar-cats"></div>
+      <input type="text" id="sidebar-hx-search" placeholder="Tìm hãng (Toyota, Kia...)" oninput="renderHangXe()"
+        style="width:100%;margin-bottom:6px;padding:6px 10px;border:1px solid var(--border2);border-radius:6px;font-size:12px;background:var(--surface);color:var(--text)">
+      <div class="filter-group" id="sidebar-cats" style="max-height:260px;overflow-y:auto"></div>
 
       <h3>Hãng Phụ Tùng</h3>
       <input type="text" id="sidebar-hpt-search" placeholder="Tìm hãng (555, NIBK, KYB...)" oninput="renderHangPhuTung()"
@@ -2617,7 +2619,7 @@ function renderPaginationHtml(page, totalPages, fnName = 'goToCatalogPage') {
 
 // Hai danh sách dùng chung 1 radio "brand-filter" (chỉ lọc 1 hãng 1 lúc).
 // Hãng phụ tùng có ~170 hãng nên có ô tìm và khung cuộn.
-let _hangPhuTung = [];
+let _hangPhuTung = [], _hangXe = [];
 const dongHang = b => `<label class="filter-item" data-brand="${b.brand}"><input type="radio" name="brand-filter" onchange="filterCatalog('${b.brand}')"><span>${b.brand}</span><span class="filter-count">${b.count.toLocaleString('vi-VN')}</span></label>`;
 
 async function renderSidebarBrands() {
@@ -2626,23 +2628,26 @@ async function renderSidebarBrands() {
   if (catEl.dataset.loaded) { highlightActiveBrand(); return; }   // danh sách chỉ cần nạp 1 lần
   try {
     const data = await (await fetch(`${API}/brands`)).json();
-    catEl.innerHTML =
-      `<label class="filter-item" data-brand=""><input type="radio" name="brand-filter" onchange="filterCatalog('')"><span>Tất cả</span></label>` +
-      (data.hang_xe || []).map(dongHang).join('');
+    _hangXe = data.hang_xe || [];
     _hangPhuTung = data.hang_phu_tung || [];
+    renderHangXe();
     renderHangPhuTung();
     catEl.dataset.loaded = '1';
   } catch (e) { /* im lặng — sidebar không phải phần bắt buộc */ }
 }
 
-function renderHangPhuTung() {
-  const el = document.getElementById('sidebar-hpt');
+// Danh sách hãng có ô tìm: lọc theo chữ gõ, "Tất cả" luôn ở đầu (chỉ với hãng xe)
+function renderDsHang(elId, searchId, ds, tatCa) {
+  const el = document.getElementById(elId);
   if (!el) return;
-  const q = (document.getElementById('sidebar-hpt-search')?.value || '').toLowerCase();
-  el.innerHTML = _hangPhuTung.filter(b => b.brand.toLowerCase().includes(q)).map(dongHang).join('')
-    || '<div style="font-size:12px;color:var(--text3);padding:4px">Không có hãng này</div>';
+  const q = (document.getElementById(searchId)?.value || '').toLowerCase();
+  el.innerHTML = (tatCa ? `<label class="filter-item" data-brand=""><input type="radio" name="brand-filter" onchange="filterCatalog('')"><span>Tất cả</span></label>` : '') +
+    (ds.filter(b => b.brand.toLowerCase().includes(q)).map(dongHang).join('')
+      || '<div style="font-size:12px;color:var(--text3);padding:4px">Không có hãng này</div>');
   highlightActiveBrand();
 }
+const renderHangXe = () => renderDsHang('sidebar-cats', 'sidebar-hx-search', _hangXe, true);
+const renderHangPhuTung = () => renderDsHang('sidebar-hpt', 'sidebar-hpt-search', _hangPhuTung, false);
 
 // Tô sáng đúng hãng đang lọc + chọn radio tương ứng, không re-fetch danh sách.
 function highlightActiveBrand() {
