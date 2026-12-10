@@ -2313,6 +2313,17 @@ let _productCache = new Map();   // id(uuid) → sản phẩm đã fetch (dùng 
 // Đổi 1 sản phẩm thật từ DB (catalog_products) sang shape mà renderProductCard/openPD
 // đang mong đợi (vốn viết sẵn cho PRODUCTS giả). DB không có icon/oldPrice/badge/compat
 // nên bù bằng giá trị mặc định hợp lý; KHÔNG bịa specs/features không có thật.
+// Ảnh minh họa theo loại (public/anh-loai/map.json: loại → file). Loại = tên thường hoá,
+// bỏ đuôi trái/phải/lh/rh/no.N — giống scripts/xuat-loai-can-anh.cjs.
+let _anhLoai = {};
+fetch('/anh-loai/map.json').then(r => r.json()).then(m => { _anhLoai = m; }).catch(() => {});
+function iconSP(ten) {
+  const loai = String(ten || '').toLowerCase().replace(/\s+/g, ' ').trim()
+    .replace(/\s*,?\s*(trái|phải|lh|rh|no\.?\s*\d+)$/i, '').trim();
+  const f = _anhLoai[loai];
+  return f ? `<img src="/anh-loai/${f}" alt="Ảnh minh họa" title="Ảnh minh họa, không phải ảnh thật" style="width:100%;height:100%;object-fit:contain">` : '🔧';
+}
+
 function adaptProduct(p) {
   return {
     id: p.id,
@@ -2322,7 +2333,7 @@ function adaptProduct(p) {
     name_cho: (p.name_vi_cho && p.name_vi_cho.trim()) || null,
     name_en: p.name,
     brand: p.brand || 'OEM',
-    icon: '🔧',
+    icon: iconSP(p.name_vi || p.name),
     price: p.price ?? null,
     oldPrice: null,
     badge: p.in_stock === false ? 'HẾT HÀNG' : null,
@@ -2340,7 +2351,7 @@ function adaptProduct(p) {
     fitment: groupFitment(p.compatible_vehicles || []),
     alternatives: (p.alternatives || []).map(a => ({
       id: a.id, name: (a.name_vi && a.name_vi.trim()) || a.name, brand: a.brand || (a.product_type === 'genuine' ? 'Chính hãng' : 'Tương đương'),
-      icon: '🔧', price: a.price ?? null, badge: null,
+      icon: iconSP(a.name_vi || a.name), price: a.price ?? null, badge: null,
       compat: a.oem_code || a.internal_ref || '',
       note: [a.internal_ref && `Mã ${a.internal_ref}`, a.reason].filter(Boolean).join(' · '),
     })),
@@ -2693,7 +2704,7 @@ function openPD(p) {
   _currentPD = p;
 
   // Hero
-  document.getElementById('pd-icon').textContent = p.icon;
+  document.getElementById('pd-icon').innerHTML = p.icon;
   document.getElementById('pd-brand').textContent = p.brand;
   document.getElementById('pd-oem').textContent = 'OEM: ' + (p.oem || 'N/A');
   document.getElementById('pd-name').textContent = p.name;
