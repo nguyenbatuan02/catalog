@@ -29,6 +29,7 @@ const PRODUCT_COLS = `
 const PROMPT_DOI_TEN = `Khách Việt Nam hỏi tên phụ tùng ô tô, có thể sai chính tả hoặc gọi theo vùng miền (VD "lòng rè" = bi moay ơ bánh xe, "bố thắng" = má phanh).
 Trả JSON thuần {"ten":[...]}: 3-5 tên gọi kỹ thuật tiếng Việt và 1-2 tên tiếng Anh của đúng món đó, giữ vị trí (trước/sau/trái/phải) nếu khách nói.`;
 const PROMPT_CHON_TEN = `Chọn trong danh sách tên phụ tùng những tên ĐÚNG món khách hỏi (đúng vị trí trước/sau nếu khách nói).
+Khách không nói trái/phải (LH/RH) thì chọn CẢ HAI bên và mọi biến thể cùng món.
 Không có tên nào đúng thì trả rỗng, KHÔNG chọn món gần giống. Trả JSON thuần {"chon":[số thứ tự]}.`;
 async function goiAIJson(system: string, user: string): Promise<any> {
   if (!process.env.OPENAI_API_KEY) return null;
