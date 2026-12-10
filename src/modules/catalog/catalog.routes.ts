@@ -104,9 +104,18 @@ async function loadOemCodes(productId: string): Promise<any[]> {
     LEFT JOIN catalog_car_makes hx ON hx.make = lower(o.make)
     LEFT JOIN catalog_products sp
            ON sp.ref_norm = o.oem_norm AND sp.is_for_sale = TRUE
+          -- Nguồn cross-reference MỚI (source kết thúc ':cross': febest/denso/oilfilter/sparkplug/
+          -- amayama) chứa nhiều số hãng phụ tùng (NGK 3764, Autobianchi 4401550...) trùng ref_norm
+          -- với hàng KHÁC LOẠI trong kho (bugi → "Két nước", "Căn dọc trục cơ"). Nên với các nguồn
+          -- đó chỉ gắn product_id (cho bấm "Xem hàng") khi: mã >= 6 ký tự VÀ (mã của HÃNG XE, hoặc
+          -- chưa rõ hãng, hoặc cùng hãng với sản phẩm kho). Nguồn cũ (partsouq/jnbk/dmvthh) GIỮ NGUYÊN
+          -- hành vi cũ (chưa đo tỷ lệ khớp sai của chúng; mẫu 6 dòng JNBK khớp đúng loại, vd Kashiyama → "Má phanh sau").
+          AND (o.source NOT LIKE '%:cross' OR (
+                length(o.oem_norm) >= 6
+                AND (hx.make IS NOT NULL OR o.make IS NULL OR lower(sp.brand) = lower(o.make))))
     WHERE o.product_id = $1
     ORDER BY (sp.id IS NULL), o.make NULLS LAST, o.oem_code
-    LIMIT 50
+    LIMIT 500
   `, [productId]);
   // Chiều ngược: SP này là mã OEM, hàng thay thế gắn mã này vào SP của chúng
   // (VD OEM 4876006040 <- RBI T13C03EL, MChanix TOSTM-068).
