@@ -25,6 +25,26 @@ const PRODUCT_COLS = `
   p.product_type, p.brand, p.unit, p.notes, p.created_at, p.updated_at
 `.trim();
 
+// AI khớp tên phụ tùng (by-model). Lỗi/thiếu key → null, tìm kiếm vẫn chạy tiếp.
+const PROMPT_DOI_TEN = `Khách Việt Nam hỏi tên phụ tùng ô tô, có thể sai chính tả hoặc gọi theo vùng miền (VD "lòng rè" = bi moay ơ bánh xe, "bố thắng" = má phanh).
+Trả JSON thuần {"ten":[...]}: 3-5 tên gọi kỹ thuật tiếng Việt và 1-2 tên tiếng Anh của đúng món đó, giữ vị trí (trước/sau/trái/phải) nếu khách nói.`;
+const PROMPT_CHON_TEN = `Chọn trong danh sách tên phụ tùng những tên ĐÚNG món khách hỏi (đúng vị trí trước/sau nếu khách nói).
+Không có tên nào đúng thì trả rỗng, KHÔNG chọn món gần giống. Trả JSON thuần {"chon":[số thứ tự]}.`;
+async function goiAIJson(system: string, user: string): Promise<any> {
+  if (!process.env.OPENAI_API_KEY) return null;
+  try {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+      body: JSON.stringify({ model: 'gpt-4o-mini', temperature: 0, max_tokens: 200, response_format: { type: 'json_object' },
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const d: any = await res.json();
+    return JSON.parse(d.choices[0].message.content);
+  } catch (e) { console.error('[goiAIJson]', (e as Error).message); return null; }
+}
+
 // Load compatible_vehicles cho 1 product (chi dung trong detail)
 // Bộ nhớ đệm cho /crawl/*/stats. Trang tiến độ tự làm mới 10s/lần, mỗi lần
 // quét ~6tr dòng hàng chờ 2 lượt (song song) — trên máy 8GB đã làm Postgres
@@ -922,60 +942,66 @@ export async function catalogRoutes(fastify: FastifyInstance) {
       const yearNum = year ? parseInt(year) : null;
       console.log(`[by-model] make=${make} model=${model} year=${yearNum} part=${part} vehicle_id=${vehicle_id||''}`);
 
-      const allPartNames = await resolvePartName(part);
-      const BASE = 6;
-      // Tìm cả 3 cột tên — khách gõ tiếng Anh, tên kỹ thuật hay tên chợ đều ra.
-      const partILIKE = allPartNames.map((_:string, i:number) =>
-        `(unaccent_immutable(p.name) ILIKE unaccent_immutable($${BASE+i}) OR unaccent_immutable(p.name_vi) ILIKE unaccent_immutable($${BASE+i}) OR unaccent_immutable(p.name_vi_cho) ILIKE unaccent_immutable($${BASE+i}))`
-      ).join(' OR ');
-      const partParams = allPartNames.map((n:string) => `%${n}%`);   // chỉ %name% cho ILIKE (bỏ params của nhánh %)
       // Nếu đã biết chắc vehicle_id (VD: từ tra VIN) thì join thẳng theo id,
       // bỏ qua so khớp mờ make/model — tránh miss khi model_name/model_code
       // chưa được điền đầy đủ trong catalog_vehicles.
-      const fixedParams = [`%${make}%`, model ? `%${model}%` : null, yearNum, allPartNames[0]||part, vehicle_id || null];
-      const allParams   = [...fixedParams, ...partParams];
+      // Tìm id xe TRƯỚC: gộp điều kiện mờ vào join fitments làm planner quét cả
+      // bảng fitments (đo: 885 giây); lọc theo danh sách id thì ăn index.
+      const xeIds: string[] = vehicle_id ? [vehicle_id] : (await pool.query(`
+        SELECT v.id FROM catalog_vehicles v WHERE v.make ILIKE $1
+          AND ($2::TEXT IS NULL OR v.model_name ILIKE $2 OR v.model_name ILIKE REPLACE($2,'%','')||'%'
+               OR v.model_code ILIKE $2
+               OR similarity(unaccent(COALESCE(v.model_name,'')), unaccent(REPLACE($2,'%',''))) > 0.3
+               OR similarity(unaccent(v.model_code), unaccent(REPLACE($2,'%',''))) > 0.3)
+          AND ($3::INT IS NULL OR v.year_from IS NULL OR v.year_from <= $3)
+          AND ($3::INT IS NULL OR v.year_to   IS NULL OR v.year_to   >= $3)`,
+        [`%${make}%`, model ? `%${model}%` : null, yearNum])).rows.map((r: any) => r.id);
+      const XE_WHERE = `f.vehicle_id = ANY($1::uuid[]) AND p.is_for_sale = TRUE`;
+      const xeParams = [xeIds];
+      const xeTxt = `${make}${model?' '+model:''}${yearNum?' '+yearNum:''}`;
 
-      // Query thang catalog_products — khong qua VIEW
-      const rows = (await pool.query(`
-        SELECT DISTINCT ON (p.id) ${PRODUCT_COLS},
-          GREATEST(
-            similarity(unaccent(p.name), unaccent($4)),
-            similarity(unaccent(COALESCE(p.name_vi,'')), unaccent($4)),
-            similarity(unaccent(COALESCE(p.name_vi_cho,'')), unaccent($4))
-          ) sim,
+      // SP của xe có tên (name_vi, không có thì name) nằm trong danh sách tên chuẩn
+      const laySP = async (ten: string[]) => (await pool.query(`
+        SELECT DISTINCT ON (p.id) ${PRODUCT_COLS}, 1 AS sim,
           v.model_name AS matched_model_name, v.make AS matched_make,
           v.year_from AS matched_year_from, v.year_to AS matched_year_to
         FROM catalog_products p
         JOIN catalog_fitments f ON f.product_id = p.id
         JOIN catalog_vehicles v ON v.id = f.vehicle_id
-        WHERE (
-          $5::UUID IS NOT NULL AND v.id = $5::UUID
-          OR $5::UUID IS NULL AND (
-            v.make ILIKE $1
-            AND ($2::TEXT IS NULL OR v.model_name ILIKE $2 OR v.model_name ILIKE REPLACE($2,'%','')||'%'
-                 OR v.model_code ILIKE $2
-                 OR similarity(unaccent(COALESCE(v.model_name,'')), unaccent(REPLACE($2,'%',''))) > 0.3
-                 OR similarity(unaccent(v.model_code), unaccent(REPLACE($2,'%',''))) > 0.3)
-            AND ($3::INT IS NULL OR v.year_from IS NULL OR v.year_from <= $3)
-            AND ($3::INT IS NULL OR v.year_to   IS NULL OR v.year_to   >= $3)
-          )
-        )
-          AND p.is_for_sale = TRUE
-          AND (${partILIKE})
-        ORDER BY p.id, sim DESC LIMIT 50
-      `, allParams)).rows;
+        WHERE ${XE_WHERE} AND coalesce(p.name_vi, p.name) = ANY($2::text[])
+        ORDER BY p.id LIMIT 50`, [...xeParams, ten])).rows;
 
+      // Khớp tên khách gọi (tên vùng miền, sai chính tả) với tên SP thật:
+      //  1. Đã học (catalog_synonyms) → dùng luôn, không gọi AI.
+      //  2. AI đổi câu khách sang vài tên kỹ thuật → DB lấy 30 tên SP gần nhất CỦA XE NÀY
+      //     → AI chọn tên đúng món trong 30 tên đó (không tự đặt tên) → lưu lại để học.
+      const cauHoi = part.trim().toLowerCase();
+      const daHoc = (await pool.query(`SELECT product_name FROM catalog_synonyms WHERE lower(synonym) = $1`, [cauHoi])).rows.map((r: any) => r.product_name);
+      let rows = daHoc.length ? await laySP(daHoc) : [];
       if (!rows.length) {
-        if (make?.trim()) return reply.send({ found:false, results:[], alternatives:[], message:`Không tìm thấy "${part}" phù hợp với xe ${make}${model?' '+model:''}${yearNum?' '+yearNum:''}. Shop chưa có dữ liệu cho dòng xe này.` });
-        return reply.send(await fallbackByName(part, customer_code));
+        const tuKhoa = [part, ...((await goiAIJson(PROMPT_DOI_TEN, part))?.ten || [])].slice(0, 6);
+        const ungVien = (await pool.query(`
+          WITH ten AS (
+            SELECT DISTINCT coalesce(p.name_vi, p.name) t FROM catalog_products p
+            JOIN catalog_fitments f ON f.product_id = p.id
+            JOIN catalog_vehicles v ON v.id = f.vehicle_id
+            WHERE ${XE_WHERE})
+          SELECT t FROM ten
+          ORDER BY (SELECT max(word_similarity(unaccent(k), unaccent(t))) FROM unnest($2::text[]) k) DESC
+          LIMIT 30`, [...xeParams, tuKhoa])).rows.map((r: any) => r.t);
+        const chon = ungVien.length
+          ? ((await goiAIJson(PROMPT_CHON_TEN, `Khách hỏi: "${part}"\nDanh sách:\n${ungVien.map((t: string, i: number) => `${i}. ${t}`).join('\n')}`))?.chon || [])
+              .map((i: number) => ungVien[i]).filter(Boolean)
+          : [];
+        console.log(`[by-model] "${part}" → AI chọn: ${JSON.stringify(chon)}`);
+        if (chon.length) {
+          rows = await laySP(chon);
+          await pool.query(`INSERT INTO catalog_synonyms (product_name, synonym) SELECT t, $2 FROM unnest($1::text[]) t ON CONFLICT DO NOTHING`, [chon, cauHoi]);
+        }
       }
-
-      const MIN_SIM = 0.3;
-      const relevant = rows.filter((r:any) => parseFloat(r.sim) >= MIN_SIM);
-      if (!relevant.length) {
-        if (make?.trim()) return reply.send({ found:false, results:[], alternatives:[], message:`Không tìm thấy "${part}" phù hợp với xe ${make}${model?' '+model:''}. Shop chưa có dữ liệu cho dòng xe này.` });
-        return reply.send(await fallbackByName(part, customer_code));
-      }
+      if (!rows.length)
+        return reply.send({ found:false, results:[], alternatives:[], message:`Chưa tìm thấy "${part}" cho xe ${xeTxt}. Thử gọi tên khác hoặc tra bằng mã phụ tùng.` });
+      const relevant = rows;
 
       const grouped = new Map<string, any>();
       for (const row of relevant) {
