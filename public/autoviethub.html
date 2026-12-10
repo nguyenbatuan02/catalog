@@ -1964,7 +1964,7 @@ nav {
       <div class="pd-tab" onclick="switchPDTab('specs',this)">Thông Số Kỹ Thuật <span class="pd-tab-count" id="specs-cnt">8</span></div>
       <div class="pd-tab" onclick="switchPDTab('fitment',this)">Xe Tương Thích <span class="pd-tab-count" id="fitment-cnt">0</span></div>
       <div class="pd-tab" onclick="switchPDTab('alts',this)">Sản Phẩm Tương Đương <span class="pd-tab-count" id="alts-cnt">0</span></div>
-      <div class="pd-tab" onclick="switchPDTab('macode',this)">Mã Thay Thế <span class="pd-tab-count" id="macode-cnt">0</span></div>
+      <div class="pd-tab" onclick="switchPDTab('macode',this)">Mã OEM / Thay Thế <span class="pd-tab-count" id="macode-cnt">0</span></div>
     </div>
 
     <!-- Tab: Description -->
@@ -2846,14 +2846,9 @@ function renderMaThayThe(dsMa) {
     ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c]));
 
   // Tách 2 nhóm: mã của HÃNG XE (chính hãng) và mã HÃNG PHỤ TÙNG (thay thế).
-  // Chỉ in tên hãng thì khách không trong ngành không biết FEBEST/AISIN khác
-  // Toyota ở chỗ nào — phải nói thẳng ra.
-  // Mã KHÔNG có make (nguồn dmvthh/Product.xlsx không kèm cột hãng) phải để
-  // riêng — xếp bừa vào "hãng phụ tùng ngoài" là nói SAI với khách, vì phần
-  // lớn chúng thực ra là mã chính hãng.
-  const chinhHang = dsMa.filter((m) => m.make && m.la_hang_xe);
+  // Mã chưa có hãng (sót từ file nạp) gần như luôn là mã OEM → xếp chính hãng.
+  const chinhHang = dsMa.filter((m) => !m.make || m.la_hang_xe);
   const thayThe   = dsMa.filter((m) => m.make && !m.la_hang_xe);
-  const chuaRo    = dsMa.filter((m) => !m.make);
 
   const dong = (m) => {
     const coHang = !!m.product_id;
@@ -2873,8 +2868,7 @@ function renderMaThayThe(dsMa) {
 
   el.innerHTML =
     khoi('Mã chính hãng', 'do hãng xe sản xuất', chinhHang) +
-    khoi('Mã thay thế', 'hãng phụ tùng ngoài, lắp thay được', thayThe) +
-    khoi('Mã tương đương', 'chưa rõ hãng sản xuất', chuaRo);
+    khoi('Mã thay thế', 'hãng phụ tùng ngoài, lắp thay được', thayThe);
 }
 
 function renderAlternatives(current, alts) {

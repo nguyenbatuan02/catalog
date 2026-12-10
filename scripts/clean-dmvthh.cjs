@@ -104,6 +104,15 @@ if (strip('90363-28013-CC') !== '903632801' + '3' || strip('44050-02J70') !== '4
     await q('6. hãng phụ tùng mã:', `UPDATE catalog_oem_codes o SET make = t.den FROM ten t WHERE o.make = t.tu`);
     await c.query(`DROP TABLE ten`);
 
+    // 7. Mã chưa có hãng (dmvthh/Product.xlsx không kèm cột hãng): lấy hãng của SP OEM trùng mã,
+    //    không thì hãng mã đó ở dòng khác, không thì brand SP nếu SP là hàng chính hãng.
+    await q('7. bổ sung hãng cho mã:', `
+      UPDATE catalog_oem_codes o SET make = coalesce(
+        (SELECT x.brand FROM catalog_products x JOIN catalog_car_makes h ON h.make = lower(x.brand) WHERE x.ref_norm = o.oem_norm LIMIT 1),
+        (SELECT x.make FROM catalog_oem_codes x WHERE x.oem_norm = o.oem_norm AND x.make IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1),
+        (SELECT pr.brand FROM catalog_products pr JOIN catalog_car_makes h ON h.make = lower(pr.brand) WHERE pr.id = o.product_id))
+      WHERE o.make IS NULL`);
+
     await c.query(apply ? 'COMMIT' : 'ROLLBACK');
     console.log(apply ? 'Đã ghi.' : 'Chạy thử, đã ROLLBACK. Thêm --apply để ghi.');
   } catch (e) { await c.query('ROLLBACK'); throw e; } finally { c.release(); await pool.end(); }
