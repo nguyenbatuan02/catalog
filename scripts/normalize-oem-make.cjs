@@ -19,6 +19,9 @@ const ALIAS = {
   'PEUGEOT / CITROEN': 'Peugeot / Citroen', 'PSA': 'Peugeot / Citroen',
   'CHERRY': 'Chery', 'MITSU': 'Mitsubishi',
   'KASHIYAMA': 'Kashiyama', 'NIBK': 'NiBK',
+  // Nguồn cross-reference mới (slug chữ thường) làm "dạng phổ biến" bị lệch về chữ thường → ghim tên chuẩn.
+  'BMW': 'BMW', 'HITACHI': 'Hitachi', 'CATERPILLAR': 'Caterpillar', 'FEBI BILSTEIN': 'Febi Bilstein',
+  'YAMAHA': 'Yamaha', 'BERU': 'Beru', 'ASHIKA': 'Ashika',
 };
 
 function canon(make, popular) {
